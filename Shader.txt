@@ -1,0 +1,224 @@
+// 四畳半タイムマシンブルース - 3D Fractal Time Loop
+// Inspired by Tomihiko Morimi's "The Tatami Time Machine Blues"
+// A fractal representation of time loops in a 4.5-tatami room
+
+// Time loop fractals with endless repetition
+// 時間ループの無限反復を表現するフラクタル
+
+#define MAX_STEPS 100
+#define MAX_DIST 100.0
+#define SURF_DIST 0.01
+
+// Rotation matrix for the time loop effect
+mat2 rot(float a) {
+    float s = sin(a), c = cos(a);
+    return mat2(c, -s, s, c);
+}
+
+// Distance function for a box (representing the 4.5-tatami room)
+float sdBox(vec3 p, vec3 b) {
+    vec3 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+// Distance function for a sphere (representing the time machine)
+float sdSphere(vec3 p, float r) {
+    return length(p) - r;
+}
+
+// Fractal function - Menger Sponge variant for time loop visualization
+float mengerSponge(vec3 p) {
+    float d = sdBox(p, vec3(1.0));
+    
+    float s = 1.0;
+    for(int m = 0; m < 4; m++) {
+        vec3 a = mod(p * s, 2.0) - 1.0;
+        s *= 3.0;
+        vec3 r = abs(1.0 - 3.0 * abs(a));
+        
+        float da = max(r.x, r.y);
+        float db = max(r.y, r.z);
+        float dc = max(r.z, r.x);
+        float c = (min(da, min(db, dc)) - 1.0) / s;
+        
+        d = max(d, c);
+    }
+    return d;
+}
+
+// Infinite room repetition - representing the endless time loops
+float infiniteRooms(vec3 p) {
+    // Time-based rotation for the loop effect
+    p.xz *= rot(iTime * 0.03);
+    p.yz *= rot(iTime * 0.02);
+    
+    // Room repetition in 3D space
+    vec3 roomSize = vec3(4.0, 2.5, 4.0); // 4.5-tatami room dimensions
+    vec3 id = floor((p + roomSize * 0.5) / roomSize);
+    vec3 roomP = mod(p + roomSize * 0.5, roomSize) - roomSize * 0.5;
+    
+    // Add some variation to each room based on its ID
+    float roomVariation = sin(id.x * 12.34 + id.y * 23.45 + id.z * 34.56) * 0.1;
+    
+    // The fractal structure in each room
+    float fractal = mengerSponge(roomP * (0.8 + roomVariation));
+    
+    // Add a central time machine sphere
+    float timeMachine = sdSphere(roomP, 0.3 + sin(iTime * 0.8 + id.x + id.y + id.z) * 0.1);
+    
+    // Combine the room structure
+    float room = min(fractal, timeMachine);
+    
+    return room;
+}
+
+// Main distance function
+float getDist(vec3 p) {
+    // Apply time distortion
+    p.y += sin(p.x * 2.0 + iTime * 0.5) * 0.1;
+    p.z += cos(p.y * 3.0 + iTime * 0.7) * 0.1;
+    
+    return infiniteRooms(p);
+}
+
+// Raymarching function with enhanced near clipping
+float rayMarch(vec3 ro, vec3 rd) {
+    float dO = 0.1; // Increased near clipping distance - start further forward
+    
+    // Check if we're too close to an object at the start
+    float startDist = getDist(ro);
+    if(startDist < 0.3) {
+        dO = 0.3 - startDist + 0.1; // Push start point much further forward if too close
+    }
+    
+    for(int i = 0; i < MAX_STEPS; i++) {
+        vec3 p = ro + rd * dO;
+        float dS = getDist(p);
+        
+        // Enhanced safety check - prevent getting too close
+        if(dS < 0.05 && i > 0) {
+            dS = max(dS, 0.05); // Minimum step size to avoid getting stuck
+        }
+        
+        dO += dS;
+        if(dO > MAX_DIST || dS < SURF_DIST) break;
+    }
+    
+    return dO;
+}
+
+// Normal calculation
+vec3 getNormal(vec3 p) {
+    float d = getDist(p);
+    vec2 e = vec2(0.01, 0);
+    
+    vec3 n = d - vec3(
+        getDist(p - e.xyy),
+        getDist(p - e.yxy),
+        getDist(p - e.yyx)
+    );
+    
+    return normalize(n);
+}
+
+// Color function inspired by Kyoto atmosphere
+vec3 getColor(vec3 p, vec3 n) {
+    // Base colors inspired by traditional Japanese aesthetics
+    vec3 tatami = vec3(0.8, 0.7, 0.5); // Tatami mat color
+    vec3 timeBlue = vec3(0.2, 0.4, 0.8); // Time machine blue
+    vec3 kyotoGreen = vec3(0.3, 0.6, 0.4); // Kyoto nature green
+    
+    // Room ID for color variation
+    vec3 roomSize = vec3(4.0, 2.5, 4.0);
+    vec3 id = floor((p + roomSize * 0.5) / roomSize);
+    
+    // Color based on fractal depth and position
+    float fractalDepth = sin(p.x * 5.0) * sin(p.y * 5.0) * sin(p.z * 5.0);
+    float timeWave = sin(iTime * 0.6 + id.x + id.y + id.z);
+    
+    // Mix colors based on fractal properties
+    vec3 color = mix(tatami, timeBlue, fractalDepth * 0.5 + 0.5);
+    color = mix(color, kyotoGreen, timeWave * 0.3 + 0.3);
+    
+    // Add some ambient lighting variation
+    float ambient = 0.3 + 0.7 * (n.y * 0.5 + 0.5);
+    color *= ambient;
+    
+    return color;
+}
+
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = (fragCoord - 0.5 * iResolution.xy) / iResolution.y;
+    
+    // Camera setup - floating through the infinite rooms
+    vec3 ro = vec3(0, 1, -3);
+    ro.x += sin(iTime * 0.05) * 2.0;
+    ro.z += iTime * 0.08;
+    ro.y += sin(iTime * 0.03) * 0.5;
+    
+    // Apply enhanced near clipping by ensuring camera stays well away from objects
+    float camDist = getDist(ro);
+    if(camDist < 0.5) {
+        // Push camera away from objects more aggressively if too close
+        vec3 escapeDir = normalize(vec3(sin(iTime), 0.5, cos(iTime)));
+        ro += escapeDir * (0.5 - camDist + 0.2); // Extra safety margin
+        
+        // Double check and apply additional correction if still too close
+        camDist = getDist(ro);
+        if(camDist < 0.3) {
+            vec3 backupEscape = normalize(vec3(cos(iTime * 1.3), -0.3, sin(iTime * 1.7)));
+            ro += backupEscape * (0.3 - camDist + 0.1);
+        }
+    }
+    
+    vec3 rd = normalize(vec3(uv.x, uv.y, 1));
+    
+    // Apply camera rotation for dynamic view
+    rd.xz *= rot(sin(iTime * 0.02) * 0.5);
+    rd.yz *= rot(sin(iTime * 0.025) * 0.3);
+    
+    float d = rayMarch(ro, rd);
+    
+    vec3 color = vec3(0);
+    
+    if(d < MAX_DIST) {
+        vec3 p = ro + rd * d;
+        vec3 n = getNormal(p);
+        
+        color = getColor(p, n);
+        
+        // Add fog effect for infinite depth feeling
+        float fog = 1.0 - exp(-d * 0.02);
+        vec3 fogColor = vec3(0.1, 0.2, 0.4); // Deep blue fog
+        color = mix(color, fogColor, fog);
+        
+        // Add some glow effect for the time machine feeling
+        float glow = max(0.0, dot(n, normalize(vec3(1, 1, 1))));
+        color += vec3(0.1, 0.3, 0.6) * glow * 0.3;
+    } else {
+        // Background - endless time loop gradient
+        color = vec3(0.05, 0.1, 0.2) + vec3(0.1, 0.2, 0.4) * (uv.y * 0.5 + 0.5);
+        color += sin(iTime + uv.x * 10.0) * sin(iTime + uv.y * 10.0) * 0.02;
+    }
+    
+    // Post-processing: add some vintage film effect
+    color *= 0.8 + 0.2 * sin(fragCoord.y * 0.01);
+    color = pow(color, vec3(0.9)); // Slight gamma correction
+    
+    fragColor = vec4(color, 1.0);
+}
+
+/*
+コンセプト説明：
+このシェーダーは「四畳半タイムマシンブルース」からインスピレーションを得て、
+以下の要素を3次元フラクタルで表現しています：
+
+1. 無限に繰り返す四畳半の部屋 - タイムループの視覚的表現
+2. メンガースポンジ変異体 - 複雑で入り組んだ時間の構造
+3. 各部屋に配置されたタイムマシン球体 - 物語の中心要素
+4. 畳色、時間ブルー、京都の緑 - 物語の雰囲気を表現する色彩
+5. 時間による歪み効果 - タイムマシンによる時空の歪み
+6. 無限の奥行き感 - 終わりのないタイムループ
+
+カメラは部屋の間を浮遊し、視聴者をタイムループの世界に導きます。
+*/
